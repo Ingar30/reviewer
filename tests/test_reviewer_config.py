@@ -2105,6 +2105,42 @@ class ReviewerConfigTests(unittest.TestCase):
 
         self.assertEqual(report_failures(report, bundle=bundle, min_chars=0), [])
 
+        malformed = report.replace(
+            "A source-informed issue was summarized without citing the URL.",
+            "The reference contains a malformed URL: `https://atlas. invalid/records/77`.",
+        )
+        self.assertEqual(report_failures(malformed, bundle=bundle, min_chars=0), [])
+        with_citation = malformed.replace(
+            "`.",
+            "`. See https://atlas.invalid. See the table.",
+        )
+        self.assertEqual(
+            report_failures(with_citation, bundle=bundle, min_chars=0),
+            ["report cites URL not present in reviewer evidence: https://atlas.invalid"],
+        )
+
+    def test_report_url_extraction_distinguishes_split_domains(self) -> None:
+        cases = [
+            ("Malformed address: `https://atlas. invalid/records/77`.", set()),
+            ("Malformed address: https://atlas. invalid/records/77.", set()),
+            ("The text contains https://atlas .invalid/records/77.", set()),
+            ('The text contains "https://atlas. invalid/records/77".', set()),
+            ("See https://atlas. HTTP/2 is supported.", {"https://atlas"}),
+            ("See https://atlas. docs/index.html is a relative path.", {"https://atlas"}),
+            ("See https://atlas.invalid. See the table.", {"https://atlas.invalid"}),
+            ("See https://atlas.invalid. invalid/records/77 is a relative path.",
+             {"https://atlas.invalid"}),
+            ("See https://atlas. See the table.", {"https://atlas"}),
+            ("See https://atlas.invalid/source. invalid/records/77 is a relative path.",
+             {"https://atlas.invalid/source"}),
+            ("See `https://atlas.invalid/source`.", {"https://atlas.invalid/source"}),
+            ("See [Archive](https://atlas.invalid/source(7)).",
+             {"https://atlas.invalid/source(7)"}),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(urls_in_text(text), expected)
+
     def test_report_checker_preserves_balanced_parentheses_in_urls(self) -> None:
         url = "https://doi.org/10.5555/fixture(42)abc-7"
         bundle = {

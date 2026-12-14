@@ -21,7 +21,18 @@ GRAMMAR_APPENDIX_HEADING = "## Appendix: Grammar and Copyediting Issues"
 TRACEABILITY_APPENDIX_HEADING = "## Appendix: Traceability Map"
 EXTERNAL_SOURCES_APPENDIX_RE = re.compile(r"^## Appendix: External Sources", re.MULTILINE)
 HEADING_RE = re.compile(r"^## ", re.MULTILINE)
-URL_RE = re.compile(r"https?://[^\s<>\]]+")
+URL_RE = re.compile(r"https?://[^\s<>\]`]+")
+DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+# A single-label URL prefix, an interrupted dot, and a visible domain tail and path.
+SPLIT_DOMAIN_URL_RE = re.compile(
+    rf"https?://{DOMAIN_LABEL}(?:\.[ \t]+|[ \t]+\.[ \t]*)"
+    rf"(?:{DOMAIN_LABEL}\.)*[A-Za-z]{{2,63}}/[^\s<>\]`\"'“”‘’)]+"
+)
+QUOTED_ADDRESS_END = {"`": "`", '"': '"', "'": "'", "“": "”", "‘": "’"}
+MALFORMED_ADDRESS_CONTEXT_RE = re.compile(
+    r"\b(?:malformed|broken|split|invalid)[ \t]+(?:url|address|link)[ \t]*:?[ \t]*$",
+    re.IGNORECASE,
+)
 CANONICAL_ID_RE = re.compile(r"\bCANON-\d{3}\b")
 SOURCE_ID_RE = re.compile(
     r"\b[a-z][a-z0-9_]*:(?:[A-Z][A-Z0-9_-]*-\d{3}|claim_evidence_\d{3}|NA-\d{3})\b"
@@ -54,9 +65,27 @@ def external_source_urls(bundle: dict) -> set[str]:
     return urls
 
 
+def is_split_domain_url(text: str, url: re.Match[str]) -> bool:
+    start = url.start()
+    split = SPLIT_DOMAIN_URL_RE.match(text, start)
+    if split is None:
+        return False
+    if not url.group(0).endswith("."):
+        return True
+
+    # A dot followed by whitespace can also end a sentence after a valid URL.
+    closing_quote = QUOTED_ADDRESS_END.get(text[start - 1]) if start else None
+    if closing_quote and text.startswith(closing_quote, split.end()):
+        return True
+    line_start = text.rfind("\n", 0, start) + 1
+    return MALFORMED_ADDRESS_CONTEXT_RE.search(text, line_start, start) is not None
+
+
 def urls_in_text(text: str) -> set[str]:
     urls = set()
     for match in URL_RE.finditer(text):
+        if is_split_domain_url(text, match):
+            continue
         url = match.group(0).rstrip(".,;:")
         while url.endswith(")") and url.count(")") > url.count("("):
             url = url[:-1]
